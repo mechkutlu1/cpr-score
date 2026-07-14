@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0b171d">
+<title>CPR Score Lab — camera-based compression quality</title>
+<meta name="description" content="Objective CPR compression quality scoring from a phone camera: rate, depth, recoil, chest-compression fraction and arm posture, referenced to ERC 2021 / AHA 2020 guidelines. Training and education use only.">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0b171d;          /* OR-dark teal-navy */
+  --panel:#10222b;       /* raised instrument panel */
+  --panel2:#152b36;      /* hover / inset */
+  --line:#1f3d4a;        /* hairline */
+  --ink:#e8f1f2;         /* primary text */
+  --ink-dim:#8fa8ae;     /* secondary text */
+  --phosphor:#39e58c;    /* monitor trace ONLY */
+  --amber:#f5b83d;       /* caution */
+  --red:#f0655a;         /* out of band */
+  --gauze:#f2efe6;       /* results paper */
+  --gauze-ink:#22333a;
+  --r:12px;
+  --mono:'IBM Plex Mono',ui-monospace,monospace;
+  --disp:'Chakra Petch',sans-serif;
+  --body:'IBM Plex Sans',system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.5;
+  -webkit-font-smoothing:antialiased;padding-bottom:env(safe-area-inset-bottom)}
+header{display:flex;align-items:baseline;gap:10px;padding:14px 16px 8px}
+header h1{font-family:var(--disp);font-weight:700;font-size:19px;letter-spacing:.04em;text-transform:uppercase}
+header h1 b{color:var(--phosphor);font-weight:700}
+header .sub{font-size:12px;color:var(--ink-dim)}
+nav{display:flex;gap:6px;padding:0 16px 10px}
+nav button{flex:1;font-family:var(--disp);font-size:13px;letter-spacing:.06em;text-transform:uppercase;
+  background:var(--panel);color:var(--ink-dim);border:1px solid var(--line);border-radius:var(--r);
+  padding:9px 6px;cursor:pointer}
+nav button[aria-selected="true"]{color:var(--ink);border-color:var(--phosphor);background:var(--panel2)}
+nav button:focus-visible,button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+main{padding:0 16px 28px;max-width:760px;margin:0 auto}
+section[hidden]{display:none}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-bottom:12px}
+.panel h2{font-family:var(--disp);font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-dim);margin-bottom:8px}
+
+/* camera stage */
+#stage{position:relative;border-radius:var(--r);overflow:hidden;background:#000;aspect-ratio:4/3;border:1px solid var(--line)}
+#stage video,#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#stage .tag{position:absolute;top:8px;left:8px;font-family:var(--mono);font-size:11px;color:var(--ink);
+  background:rgba(11,23,29,.72);border:1px solid var(--line);border-radius:8px;padding:3px 8px}
+#stage .tag.rec{border-color:var(--red);color:var(--red)}
+
+/* live instrument strip */
+.strip{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.gauge{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:8px 10px;min-height:64px}
+.gauge .lbl{font-family:var(--disp);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-dim)}
+.gauge .val{font-family:var(--mono);font-size:22px;font-weight:500;line-height:1.2}
+.gauge .unit{font-size:11px;color:var(--ink-dim);font-family:var(--mono)}
+.gauge.ok .val{color:var(--phosphor)} .gauge.warn .val{color:var(--amber)} .gauge.bad .val{color:var(--red)}
+
+/* signature waveform */
+#wavewrap{margin-top:10px;background:#081014;border:1px solid var(--line);border-radius:var(--r);padding:6px}
+#wave{display:block;width:100%;height:110px}
+.wavecap{display:flex;justify-content:space-between;font-family:var(--mono);font-size:10.5px;color:var(--ink-dim);padding:2px 6px 4px}
+
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.btn{font-family:var(--disp);font-size:13px;letter-spacing:.05em;text-transform:uppercase;border-radius:var(--r);
+  padding:11px 14px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.btn.primary{background:var(--phosphor);border-color:var(--phosphor);color:#06281a;font-weight:700}
+.btn.stop{background:var(--red);border-color:var(--red);color:#2c0b08;font-weight:700}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.btn.toggled{border-color:var(--amber);color:var(--amber)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+label.f{font-size:13px;color:var(--ink-dim)}
+input[type=range]{accent-color:var(--phosphor)}
+input[type=number]{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;
+  font-family:var(--mono);padding:6px 8px;width:84px}
+.note{font-size:12.5px;color:var(--ink-dim)}
+.note b{color:var(--ink);font-weight:600}
+
+/* results as gauze paper */
+.paper{background:var(--gauze);color:var(--gauze-ink);border-radius:var(--r);padding:16px;margin-bottom:12px}
+.paper h2{font-family:var(--disp);font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:#5b6f76;margin-bottom:10px}
+.score-hero{display:flex;align-items:baseline;gap:12px;border-bottom:1px solid #d8d3c4;padding-bottom:10px;margin-bottom:12px}
+.score-hero .big{font-family:var(--mono);font-size:52px;font-weight:500;line-height:1}
+.score-hero .of{font-family:var(--mono);color:#8a8672}
+.metric{display:grid;grid-template-columns:120px 1fr 84px;gap:10px;align-items:center;padding:7px 0;border-bottom:1px dashed #ddd8c9}
+.metric:last-child{border-bottom:none}
+.metric .name{font-family:var(--disp);font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:#4a5d64}
+.metric .bar{position:relative;height:10px;background:#e4e0d2;border-radius:6px;overflow:hidden}
+.metric .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:#39b57c}
+.metric .bar i.warn{background:var(--amber)} .metric .bar i.bad{background:var(--red)}
+.metric .num{font-family:var(--mono);font-size:13px;text-align:right}
+.caption{font-size:12.5px;color:#5b6f76;font-style:italic;margin-top:10px;line-height:1.55}
+.empty{font-size:13.5px;color:var(--ink-dim);padding:8px 2px}
+
+table.rub{width:100%;border-collapse:collapse;font-size:13px}
+table.rub th,table.rub td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+table.rub th{font-family:var(--disp);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-dim)}
+table.rub td:first-child{font-weight:600}
+.mono{font-family:var(--mono)}
+.disc{border-left:3px solid var(--amber);padding:8px 12px;background:var(--panel2);border-radius:0 var(--r) var(--r) 0;
+  font-size:12.5px;color:var(--ink-dim);margin-top:12px}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:var(--r);
+  padding:18px;max-width:420px;width:calc(100% - 40px)}
+dialog::backdrop{background:rgba(4,10,13,.7)}
+dialog h3{font-family:var(--disp);font-size:14px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px}
+dialog p{font-size:13.5px;color:var(--ink-dim);margin-bottom:10px}
+#calibcount{font-family:var(--mono);font-size:30px;color:var(--phosphor)}
+@media (max-width:560px){ .strip{grid-template-columns:repeat(2,1fr)} .metric{grid-template-columns:96px 1fr 78px} }
+@media (prefers-reduced-motion:reduce){ *{animation:none!important;transition:none!important} }
+</style>
+</head>
+<body>
+<header>
+  <h1>CPR <b>Score</b> Lab</h1>
+  <span class="sub">camera-based compression quality · ERC 2021 referenced</span>
+</header>
+
+<nav role="tablist">
+  <button role="tab" aria-selected="true"  data-tab="session">Session</button>
+  <button role="tab" aria-selected="false" data-tab="results">Results</button>
+  <button role="tab" aria-selected="false" data-tab="protocol">Protocol</button>
+</nav>
+
+<main>
+<!-- ============ SESSION ============ -->
+<section id="tab-session">
+  <div id="stage">
+    <video id="cam" playsinline muted></video>
+    <canvas id="overlay"></canvas>
+    <span class="tag" id="stagetag">camera off</span>
+  </div>
+
+  <div class="strip" aria-live="polite">
+    <div class="gauge" id="g-rate"><div class="lbl">Rate</div><div class="val">—</div><div class="unit">min⁻¹ · target 100–120</div></div>
+    <div class="gauge" id="g-depth"><div class="lbl">Depth</div><div class="val">—</div><div class="unit" id="depthunit">% of target</div></div>
+    <div class="gauge" id="g-recoil"><div class="lbl">Recoil</div><div class="val">—</div><div class="unit">% release · ≥90</div></div>
+    <div class="gauge" id="g-ccf"><div class="lbl">CCF</div><div class="val">—</div><div class="unit">% hands-on · ≥80</div></div>
+  </div>
+
+  <div id="wavewrap">
+    <canvas id="wave" width="720" height="110"></canvas>
+    <div class="wavecap"><span>compression displacement φ(t)</span><span id="wavemeta">idle</span></div>
+  </div>
+
+  <div class="controls">
+    <button class="btn primary" id="btn-start">Start camera</button>
+    <button class="btn" id="btn-calib" disabled>Calibrate depth</button>
+    <button class="btn" id="btn-session" disabled>Begin session</button>
+    <button class="btn" id="btn-metro">Metronome 110</button>
+    <button class="btn" id="btn-demo">Demo mode</button>
+  </div>
+
+  <div class="panel" id="demo-panel" hidden>
+    <h2>Demo signal generator</h2>
+    <div class="row">
+      <label class="f">Rate <span class="mono" id="d-rate-v">110</span>/min
+        <input type="range" id="d-rate" min="60" max="160" value="110"></label>
+      <label class="f">Depth <span class="mono" id="d-depth-v">100</span>%
+        <input type="range" id="d-depth" min="30" max="140" value="100"></label>
+      <label class="f">Recoil <span class="mono" id="d-recoil-v">100</span>%
+        <input type="range" id="d-recoil" min="40" max="100" value="100"></label>
+    </div>
+    <p class="note">Demo mode feeds a synthetic wrist trajectory into the same scoring engine — use it to explore the rubric without a manikin.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Set-up</h2>
+    <p class="note">Place the phone <b>side-on</b>, 1.5–2.5 m away, so the rescuer's shoulder, elbow, wrist and hip are all visible in profile. Calibrate against your manikin's click at target depth (5–6 cm), then begin a 60–120 s session. Best under even lighting.</p>
+  </div>
+</section>
+
+<!-- ============ RESULTS ============ -->
+<section id="tab-results" hidden>
+  <div id="results-empty" class="empty">No session yet. Run a session (or Demo mode) and results will be scored here against the ERC 2021 rubric.</div>
+  <div id="results-body" hidden>
+    <div class="paper">
+      <div class="score-hero"><span class="big" id="r-score">—</span><span class="of">/ 100 · <span id="r-grade"></span></span></div>
+      <div id="r-metrics"></div>
+      <p class="caption" id="r-caption"></p>
+    </div>
+    <div class="controls">
+      <button class="btn" id="btn-csv">Export cycles CSV</button>
+      <button class="btn" id="btn-json">Copy summary JSON</button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ PROTOCOL ============ -->
+<section id="tab-protocol" hidden>
+  <div class="panel">
+    <h2>Scoring rubric (ERC 2021 / AHA 2020)</h2>
+    <table class="rub">
+      <tr><th>Metric</th><th>Full credit</th><th>Zero</th><th>Weight</th></tr>
+      <tr><td>Rate</td><td class="mono">100–120 min⁻¹</td><td class="mono">≤60 or ≥160</td><td class="mono">25</td></tr>
+      <tr><td>Depth</td><td class="mono">90–110 % of calibrated 5–6 cm target</td><td class="mono">≤50 or ≥150 %</td><td class="mono">30</td></tr>
+      <tr><td>Recoil</td><td class="mono">≥90 % release</td><td class="mono">≤50 %</td><td class="mono">20</td></tr>
+      <tr><td>CCF</td><td class="mono">≥80 % hands-on time</td><td class="mono">≤40 %</td><td class="mono">15</td></tr>
+      <tr><td>Arm posture</td><td class="mono">elbow ≥165° during compression</td><td class="mono">≤120°</td><td class="mono">10</td></tr>
+    </table>
+    <p class="note" style="margin-top:8px">Between the full-credit band and zero the sub-score falls linearly. If depth is uncalibrated the remaining weights are re-normalised and depth is reported in relative units only.</p>
+  </div>
+  <div class="panel">
+    <h2>How measurement works</h2>
+    <p class="note">MediaPipe Pose runs on-device in the browser; no video leaves the phone. The vertical wrist trajectory is smoothed, detrended against a still-rest baseline, and segmented into compression cycles by an amplitude-adaptive hysteresis detector. Rate comes from median peak-to-peak intervals; depth from cycle amplitude relative to the calibration reference; recoil from residual displacement at release; CCF from hands-on time over total time (pauses &gt; 1.5 s); arm posture from the shoulder–elbow–wrist angle during compression phases. Full derivations are in <span class="mono">SPEC.md</span> in the repository.</p>
+  </div>
+  <div class="disc"><b>Training and education use only.</b> This tool is not a medical device, does not provide clinical guidance, and must not be used during actual resuscitation. Scores reflect manikin practice quality against published guideline targets.</div>
+</section>
+</main>
+
+<dialog id="calibdlg">
+  <h3>Depth calibration</h3>
+  <p>Perform <b>5 compressions to the manikin's click</b> (target depth). The median amplitude becomes the 100 % reference.</p>
+  <p><span id="calibcount">0</span> <span class="note">/ 5 detected</span></p>
+  <div class="controls"><button class="btn" id="calib-cancel">Cancel</button></div>
+</dialog>
+
+<script type="module">
+/* ================================================================
+   CPR Score Lab — single-file PWA
+   Engine is framework-free and unit-tested headlessly in Node.
+   ================================================================ */
+
+/*ENGINE-START*/
+const CPREngine = (() => {
+  function createSession(opts = {}) {
+    return {
+      // parameters
+      smoothA : opts.smoothA ?? 0.6,    // fast EMA on landmark y (light: preserves peaks)
+      baseA   : opts.baseA   ?? 0.015,  // slow baseline drift tracking
+      calibAmp: opts.calibAmp ?? null,  // normalized amplitude == 100 % depth
+      targetDepthCm: opts.targetDepthCm ?? 5.5,
+      minThr  : opts.minThr ?? 0.004,   // floor on hysteresis (norm. units)
+      pauseGapS: opts.pauseGapS ?? 1.5,
+      // running state
+      y: null, base: null, amp: 0,
+      dir: 'up',                        // looking for: 'up' → next peak, 'down' → next trough
+      curMax: -Infinity, curMaxT: 0,
+      curMin: +Infinity, curMinT: 0,
+      lastPeakT: null,
+      pendingCycle: null,               // peak waiting for its release trough
+      cycles: [],                       // {t, depth, period, recoil}
+      elbowSum: 0, elbowN: 0,
+      t0: null, lastT: null,
+      lastCompT: null, activeS: 0,
+      trace: [],                        // decimated (t,d) for plotting/export
+      _traceN: 0,
+    };
+  }
+
+  // Peak–trough alternation with relative hysteresis: robust to incomplete
+  // recoil, because release is detected as a drop of h below the running
+  // maximum, not as a return below an absolute threshold.
+  function push(s, t, ynorm, elbowDeg) {
+    if (s.t0 === null) { s.t0 = t; s.y = ynorm; s.base = ynorm;
+                         s.curMax = 0; s.curMin = 0; }
+    const dt = s.lastT === null ? 0 : (t - s.lastT);
+    s.lastT = t;
+
+    // fast smoothing
+    s.y += s.smoothA * (ynorm - s.y);
+    let d = s.y - s.base;                      // + = compressed (image y is down)
+
+    // adaptive amplitude envelope (decaying max) for uncalibrated fallback
+    s.amp = Math.max(s.amp * Math.pow(0.995, Math.max(1, dt * 30)), Math.abs(d));
+    const ref = s.calibAmp ?? s.amp;
+    const h = Math.max(0.25 * ref, s.minThr);  // hysteresis band
+
+    // slow baseline drift only while hands-off AND near rest — never during
+    // ongoing compressions, otherwise a sustained lean (incomplete recoil)
+    // would be absorbed into the baseline and recoil would read falsely high
+    const handsOff = s.lastCompT === null || (t - s.lastCompT) > s.pauseGapS;
+    if (handsOff && Math.abs(d) < 0.3 * ref) s.base += s.baseA * (s.y - s.base);
+    d = s.y - s.base;
+
+    if (s.dir === 'up') {                      // ascending: hunting the peak
+      if (d > s.curMax) { s.curMax = d; s.curMaxT = t; }
+      if (s.curMax - d > h && s.curMax > h) {  // fell h below max → peak confirmed
+        const period = s.lastPeakT === null ? null : (s.curMaxT - s.lastPeakT);
+        s.lastPeakT = s.curMaxT;
+        if (s.pendingCycle) _closeCycle(s);    // previous cycle's trough is final
+        s.pendingCycle = { t: s.curMaxT, peak: s.curMax, trough: d, period };
+        // hands-on time bookkeeping
+        if (s.lastCompT !== null) {
+          const gap = s.curMaxT - s.lastCompT;
+          if (gap <= s.pauseGapS) s.activeS += gap;
+        }
+        s.lastCompT = s.curMaxT;
+        s.dir = 'down'; s.curMin = d; s.curMinT = t;
+      }
+    } else {                                   // descending: hunting the trough
+      if (d < s.curMin) { s.curMin = d; s.curMinT = t;
+        if (s.pendingCycle && d < s.pendingCycle.trough) s.pendingCycle.trough = d; }
+      if (d - s.curMin > h) {                  // rose h above min → trough confirmed
+        s.dir = 'up'; s.curMax = d; s.curMaxT = t;
+      }
+    }
+
+    // decimated trace (~15 Hz)
+    if (++s._traceN % 2 === 0) {
+      s.trace.push([t - s.t0, d]);
+      if (s.trace.length > 4000) s.trace.splice(0, 1000);
+    }
+    return d;
+  }
+
+  function _closeCycle(s) {
+    const c = s.pendingCycle; s.pendingCycle = null;
+    const depth = c.peak;                               // baseline-referenced amplitude
+    if (depth <= 0) return;
+    const residual = Math.max(0, c.trough);
+    const recoil = Math.max(0, Math.min(1, 1 - residual / depth));
+    s.cycles.push({ t: c.t, depth, period: c.period, recoil });
+  }
+
+  function pushElbow(s, deg) { if (isFinite(deg)) { s.elbowSum += deg; s.elbowN++; } }
+
+  const median = a => { if (!a.length) return null;
+    const b = [...a].sort((x, y) => x - y), m = b.length >> 1;
+    return b.length % 2 ? b[m] : 0.5 * (b[m - 1] + b[m]); };
+
+  // piecewise-linear credit: full inside [fullLo,fullHi], 0 beyond [zeroLo,zeroHi]
+  function credit(x, zeroLo, fullLo, fullHi, zeroHi) {
+    if (x == null || !isFinite(x)) return null;
+    if (x >= fullLo && x <= fullHi) return 1;
+    if (x <= zeroLo || x >= zeroHi) return 0;
+    return x < fullLo ? (x - zeroLo) / (fullLo - zeroLo)
+                      : (zeroHi - x) / (zeroHi - fullHi);
+  }
+
+  function finalize(s) {
+    if (s.pendingCycle) _closeCycle(s);
+    const cyc = s.cycles;
+    const duration = (s.lastT ?? 0) - (s.t0 ?? 0);
+    const periods = cyc.map(c => c.period).filter(p => p && p > 0.2 && p < 2.5);
+    const rate = periods.length ? 60 / median(periods) : null;
+    const depthMed = cyc.length ? median(cyc.map(c => c.depth)) : null;
+    const depthPct = (depthMed != null && s.calibAmp) ? 100 * depthMed / s.calibAmp : null;
+    const depthCm  = depthPct != null ? depthPct / 100 * s.targetDepthCm : null;
+    const recoil = cyc.length ? 100 * median(cyc.map(c => c.recoil)) : null;
+    const ccf = duration > 3 ? 100 * Math.min(1, s.activeS / duration) : null;
+    const elbow = s.elbowN ? s.elbowSum / s.elbowN : null;
+
+    const sub = {
+      rate  : credit(rate,   60, 100, 120, 160),
+      depth : credit(depthPct, 50, 90, 110, 150),
+      recoil: credit(recoil, 50, 90, 100.001, 1e9),
+      ccf   : credit(ccf,    40, 80, 100.001, 1e9),
+      elbow : credit(elbow, 120, 165, 180.001, 1e9),
+    };
+    let weights = { rate: 25, depth: 30, recoil: 20, ccf: 15, elbow: 10 };
+    if (sub.depth === null) { weights = { rate: 35, depth: 0, recoil: 30, ccf: 20, elbow: 15 }; }
+
+    let wsum = 0, acc = 0;
+    for (const k of Object.keys(weights)) {
+      if (sub[k] === null || weights[k] === 0) continue;
+      wsum += weights[k]; acc += weights[k] * sub[k];
+    }
+    const score = wsum ? Math.round(100 * acc / wsum) : null;
+
+    return { score, sub, weights, rate, depthPct, depthCm, recoil, ccf, elbow,
+             nComp: cyc.length, duration, cycles: cyc };
+  }
+
+  // helper for calibration: median amplitude of a short cycle list
+  function calibFromCycles(cycles) {
+    const a = cycles.map(c => c.depth);
+    return a.length >= 3 ? median(a) : null;
+  }
+
+  return { createSession, push, pushElbow, finalize, calibFromCycles, _credit: credit, _median: median };
+})();
+if (typeof module !== 'undefined') module.exports = CPREngine;   // Node test hook
+/*ENGINE-END*/
+
+/* ---------------- UI state ---------------- */
+const $ = s => document.querySelector(s);
+const tabs = document.querySelectorAll('nav [role=tab]');
+tabs.forEach(b => b.addEventListener('click', () => {
+  tabs.forEach(x => x.setAttribute('aria-selected', x === b));
+  ['session','results','protocol'].forEach(id => $('#tab-' + id).hidden = (b.dataset.tab !== id));
+}));
+
+let landmarker = null, camOn = false, running = false, calibrating = false;
+let demo = false, demoT = 0, demoTimer = null;
+let session = null, calibSession = null, calibAmp = null;
+let lastResult = null;
+let metroOn = false, audioCtx = null, metroTimer = null;
+
+const els = {
+  tag: $('#stagetag'), video: $('#cam'), overlay: $('#overlay'),
+  wave: $('#wave'), wavemeta: $('#wavemeta'),
+  gRate: $('#g-rate'), gDepth: $('#g-depth'), gRecoil: $('#g-recoil'), gCcf: $('#g-ccf'),
+  bStart: $('#btn-start'), bCalib: $('#btn-calib'), bSession: $('#btn-session'),
+  bMetro: $('#btn-metro'), bDemo: $('#btn-demo'),
+};
+
+/* ---------------- waveform plot ---------------- */
+const wctx = els.wave.getContext('2d');
+const wbuf = [];                                   // [t,d] recent window
+function plotWave(now) {
+  const W = els.wave.width, H = els.wave.height, win = 8;   // seconds shown
+  wctx.clearRect(0, 0, W, H);
+  const ref = calibAmp ?? (session ? Math.max(session.amp, 0.01) : 0.02);
+  const y0 = H * 0.72, scale = (H * 0.55) / Math.max(ref * 1.3, 1e-4);
+  // target depth band 90–110 %
+  if (calibAmp) {
+    wctx.fillStyle = 'rgba(57,229,140,0.10)';
+    wctx.fillRect(0, y0 - 1.10 * calibAmp * scale, W, 0.20 * calibAmp * scale);
+  }
+  wctx.strokeStyle = '#1f3d4a'; wctx.beginPath();
+  wctx.moveTo(0, y0); wctx.lineTo(W, y0); wctx.stroke();   // baseline
+  wctx.strokeStyle = '#39e58c'; wctx.lineWidth = 2; wctx.beginPath();
+  let started = false;
+  for (const [t, d] of wbuf) {
+    const x = W - (now - t) / win * W; if (x < 0) continue;
+    const y = y0 - d * scale;
+    started ? wctx.lineTo(x, y) : wctx.moveTo(x, y); started = true;
+  }
+  wctx.stroke(); wctx.lineWidth = 1;
+}
+
+/* ---------------- gauges ---------------- */
+function setGauge(el, val, fmt, band) {
+  const v = el.querySelector('.val');
+  if (val == null || !isFinite(val)) { v.textContent = '—'; el.className = 'gauge'; return; }
+  v.textContent = fmt(val);
+  el.className = 'gauge ' + band(val);
+}
+const inBand = (x, lo, hi, wlo, whi) => (x >= lo && x <= hi) ? 'ok' : (x >= wlo && x <= whi) ? 'warn' : 'bad';
+
+function liveUpdate() {
+  if (!session) return;
+  const m = CPREngine.finalize(cloneShallow(session));
+  setGauge(els.gRate, m.rate, x => x.toFixed(0), x => inBand(x, 100, 120, 90, 135));
+  if (calibAmp) {
+    $('#depthunit').textContent = '% of target (' + session.targetDepthCm + ' cm)';
+    setGauge(els.gDepth, m.depthPct, x => x.toFixed(0), x => inBand(x, 90, 110, 70, 130));
+  } else {
+    $('#depthunit').textContent = 'uncalibrated';
+    setGauge(els.gDepth, null, x => x, () => '');
+  }
+  setGauge(els.gRecoil, m.recoil, x => x.toFixed(0), x => x >= 90 ? 'ok' : x >= 70 ? 'warn' : 'bad');
+  setGauge(els.gCcf, m.ccf, x => x.toFixed(0), x => x >= 80 ? 'ok' : x >= 60 ? 'warn' : 'bad');
+  els.wavemeta.textContent = m.nComp + ' compressions · ' + m.duration.toFixed(0) + ' s';
+}
+// finalize mutates pendingCycle; run it on a shallow working copy for live view
+function cloneShallow(s) { return Object.assign({}, s, { cycles: [...s.cycles], pendingCycle: s.pendingCycle ? { ...s.pendingCycle } : null }); }
+
+/* ---------------- pose pipeline ---------------- */
+const L = { LS:11, RS:12, LE:13, RE:14, LW:15, RW:16, LH:23, RH:24 };
+function angleDeg(a, b, c) {
+  const v1 = [a.x - b.x, a.y - b.y], v2 = [c.x - b.x, c.y - b.y];
+  const dot = v1[0]*v2[0] + v1[1]*v2[1];
+  const n = Math.hypot(...v1) * Math.hypot(...v2);
+  return n > 0 ? Math.acos(Math.min(1, Math.max(-1, dot / n))) * 180 / Math.PI : NaN;
+}
+function extract(lm) {
+  const vis = i => (lm[i].visibility ?? 1);
+  const side = (vis(L.LW) + vis(L.LE)) >= (vis(L.RW) + vis(L.RE)) ? 'L' : 'R';
+  const W = lm[L[side + 'W']], E = lm[L[side + 'E']], S = lm[L[side + 'S']];
+  return { y: W.y, elbow: angleDeg(S, E, W), pts: lm, side };
+}
+function drawSkeleton(lm) {
+  const c = els.overlay, g = c.getContext('2d');
+  c.width = els.video.videoWidth || 640; c.height = els.video.videoHeight || 480;
+  g.clearRect(0, 0, c.width, c.height);
+  const P = i => [lm[i].x * c.width, lm[i].y * c.height];
+  const seg = (i, j) => { g.beginPath(); g.moveTo(...P(i)); g.lineTo(...P(j)); g.stroke(); };
+  g.strokeStyle = 'rgba(57,229,140,.85)'; g.lineWidth = 3;
+  [[L.LS,L.LE],[L.LE,L.LW],[L.RS,L.RE],[L.RE,L.RW],[L.LS,L.RS],[L.LS,L.LH],[L.RS,L.RH],[L.LH,L.RH]].forEach(([i,j]) => seg(i,j));
+  g.fillStyle = '#f5b83d';
+  [L.LW, L.RW].forEach(i => { g.beginPath(); g.arc(...P(i), 6, 0, 7); g.fill(); });
+}
+
+async function startCamera() {
+  els.bStart.disabled = true; els.tag.textContent = 'loading model…';
+  try {
+    const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14');
+    const files = await vision.FilesetResolver.forVisionTasks(
+      'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    landmarker = await vision.PoseLandmarker.createFromOptions(files, {
+      baseOptions: { modelAssetPath:
+        'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task' },
+      runningMode: 'VIDEO', numPoses: 1 });
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 960 } }, audio: false });
+    els.video.srcObject = stream; await els.video.play();
+    camOn = true; els.tag.textContent = 'camera live';
+    els.bCalib.disabled = false; els.bSession.disabled = false;
+    requestAnimationFrame(camLoop);
+  } catch (e) {
+    els.tag.textContent = 'camera unavailable — try Demo mode';
+    els.bStart.disabled = false; console.error(e);
+  }
+}
+
+let lastVideoTime = -1;
+function camLoop() {
+  if (!camOn) return;
+  const now = performance.now();
+  if (els.video.currentTime !== lastVideoTime && landmarker) {
+    lastVideoTime = els.video.currentTime;
+    const res = landmarker.detectForVideo(els.video, now);
+    if (res.landmarks && res.landmarks[0]) {
+      const f = extract(res.landmarks[0]);
+      drawSkeleton(res.landmarks[0]);
+      feed(now / 1000, f.y, f.elbow);
+    }
+  }
+  requestAnimationFrame(camLoop);
+}
+
+/* ---------------- shared feed (camera or demo) ---------------- */
+function feed(t, y, elbow) {
+  const target = calibrating ? calibSession : (running ? session : null);
+  let d = 0;
+  if (target) {
+    d = CPREngine.push(target, t, y, elbow);
+    CPREngine.pushElbow(target, elbow);
+  } else if (session) { d = session.y != null ? (session.y - session.base) : 0; }
+  wbuf.push([t, d]);
+  while (wbuf.length && t - wbuf[0][0] > 8.5) wbuf.shift();
+  plotWave(t);
+  if (calibrating) {
+    $('#calibcount').textContent = calibSession.cycles.length;
+    if (calibSession.cycles.length >= 5) endCalibration(true);
+  }
+  if (running && (t - session.t0) - (session._lastLive ?? 0) > 0.5) {
+    session._lastLive = t - session.t0; liveUpdate();
+  }
+}
+
+/* ---------------- calibration ---------------- */
+els.bCalib.addEventListener('click', () => {
+  calibSession = CPREngine.createSession({});
+  calibrating = true; $('#calibcount').textContent = '0';
+  $('#calibdlg').showModal();
+});
+$('#calib-cancel').addEventListener('click', () => endCalibration(false));
+function endCalibration(ok) {
+  calibrating = false; $('#calibdlg').close();
+  if (ok) {
+    calibAmp = CPREngine.calibFromCycles(calibSession.cycles);
+    els.bCalib.classList.add('toggled');
+    els.bCalib.textContent = 'Calibrated ✓';
+  }
+  calibSession = null;
+}
+
+/* ---------------- session control ---------------- */
+els.bSession.addEventListener('click', () => running ? stopSession() : beginSession());
+function beginSession() {
+  session = CPREngine.createSession({ calibAmp });
+  running = true;
+  els.bSession.textContent = 'End session'; els.bSession.classList.add('stop');
+  els.tag.classList.add('rec'); els.tag.textContent = '● recording';
+}
+function stopSession() {
+  running = false;
+  lastResult = CPREngine.finalize(session);
+  els.bSession.textContent = 'Begin session'; els.bSession.classList.remove('stop');
+  els.tag.classList.remove('rec'); els.tag.textContent = camOn ? 'camera live' : (demo ? 'demo' : 'camera off');
+  renderResults(lastResult);
+  tabs[1].click();
+}
+
+/* ---------------- demo mode ---------------- */
+els.bDemo.addEventListener('click', () => {
+  demo = !demo;
+  els.bDemo.classList.toggle('toggled', demo);
+  $('#demo-panel').hidden = !demo;
+  if (demo) {
+    if (camOn) { els.tag.textContent = 'demo (camera paused)'; camOn = false; }
+    else els.tag.textContent = 'demo';
+    els.bSession.disabled = false; els.bCalib.disabled = false;
+    demoT = 0;
+    demoTimer = setInterval(() => {
+      const r = +$('#d-rate').value, dp = +$('#d-depth').value / 100, rc = +$('#d-recoil').value / 100;
+      const f = r / 60, amp = 0.05 * dp;
+      demoT += 1 / 30;
+      const phase = (demoT * f) % 1;
+      const pulse = Math.max(0, Math.sin(Math.PI * Math.min(1, phase / 0.85))) ** 1.4;
+      const residual = amp * (1 - rc);
+      const y = 0.55 + residual + (amp - residual) * pulse + 0.0015 * Math.sin(demoT * 0.7);
+      feed(demoT, y, 172);
+    }, 33);
+  } else { clearInterval(demoTimer); els.tag.textContent = 'camera off'; }
+});
+['rate','depth','recoil'].forEach(k =>
+  $('#d-' + k).addEventListener('input', e => $('#d-' + k + '-v').textContent = e.target.value));
+
+/* ---------------- metronome ---------------- */
+els.bMetro.addEventListener('click', () => {
+  metroOn = !metroOn; els.bMetro.classList.toggle('toggled', metroOn);
+  if (metroOn) {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    metroTimer = setInterval(() => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.frequency.value = 880; o.connect(g); g.connect(audioCtx.destination);
+      g.gain.setValueAtTime(0.18, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.06);
+      o.start(); o.stop(audioCtx.currentTime + 0.07);
+    }, 60000 / 110);
+  } else clearInterval(metroTimer);
+});
+
+els.bStart.addEventListener('click', startCamera);
+
+/* ---------------- results rendering ---------------- */
+function grade(s) { return s >= 90 ? 'excellent' : s >= 75 ? 'good' : s >= 60 ? 'adequate' : 'needs practice'; }
+function bar(frac) {
+  const pct = Math.round(100 * Math.max(0, Math.min(1, frac ?? 0)));
+  const cls = pct >= 99 ? '' : pct >= 60 ? 'warn' : 'bad';
+  return `<div class="bar"><i class="${cls}" style="width:${pct}%"></i></div>`;
+}
+function renderResults(m) {
+  $('#results-empty').hidden = true; $('#results-body').hidden = false;
+  $('#r-score').textContent = m.score ?? '—';
+  $('#r-grade').textContent = m.score != null ? grade(m.score) : '';
+  const fmt = (v, u, d=0) => v == null ? '<span class="mono">n/a</span>' : `<span class="mono">${v.toFixed(d)}${u}</span>`;
+  const rows = [
+    ['Rate',    m.sub.rate,   fmt(m.rate, ' /min')],
+    ['Depth',   m.sub.depth,  m.depthPct == null ? '<span class="mono">uncal.</span>' : fmt(m.depthPct, ' %') + ' ≈ ' + fmt(m.depthCm, ' cm', 1)],
+    ['Recoil',  m.sub.recoil, fmt(m.recoil, ' %')],
+    ['CCF',     m.sub.ccf,    fmt(m.ccf, ' %')],
+    ['Arms',    m.sub.elbow,  fmt(m.elbow, '°')],
+  ];
+  $('#r-metrics').innerHTML = rows.map(([n, f, v]) =>
+    `<div class="metric"><span class="name">${n}</span>${bar(f)}<span class="num">${v}</span></div>`).join('');
+  $('#r-caption').textContent =
+    `Session of ${m.nComp} compressions over ${m.duration.toFixed(0)} s. ` +
+    `Median rate ${m.rate ? m.rate.toFixed(0) : '—'} min⁻¹` +
+    (m.depthPct != null ? `, depth ${m.depthPct.toFixed(0)} % of the calibrated target` : ', depth uncalibrated') +
+    `, release ${m.recoil ? m.recoil.toFixed(0) : '—'} %, chest-compression fraction ${m.ccf ? m.ccf.toFixed(0) : '—'} %. ` +
+    `Scored against ERC 2021 targets (100–120 min⁻¹, 5–6 cm, full recoil, minimal interruptions).`;
+}
+$('#btn-csv').addEventListener('click', () => {
+  if (!lastResult) return;
+  const head = 't_s,depth_norm,depth_pct,period_s,rate_cpm,recoil_pct\n';
+  const rows = lastResult.cycles.map(c =>
+    [c.t.toFixed(3), c.depth.toFixed(5),
+     lastResult.depthPct != null && session.calibAmp ? (100 * c.depth / session.calibAmp).toFixed(1) : '',
+     c.period ? c.period.toFixed(3) : '', c.period ? (60 / c.period).toFixed(1) : '',
+     (100 * c.recoil).toFixed(1)].join(',')).join('\n');
+  const blob = new Blob([head + rows], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'cpr-session.csv'; a.click();
+});
+$('#btn-json').addEventListener('click', async () => {
+  if (!lastResult) return;
+  const { cycles, ...summary } = lastResult;
+  await navigator.clipboard.writeText(JSON.stringify(summary, null, 2));
+});
+
+/* ---------------- PWA ---------------- */
+if ('serviceWorker' in navigator && location.protocol === 'https:')
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
