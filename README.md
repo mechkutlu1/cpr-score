@@ -18,19 +18,6 @@ cpr-score/
 ├── SPEC.md        ← metrics, pipeline, rubric, validation protocol
 ├── README.md
 └── .nojekyll
-```
-
-## Deploy to GitHub Pages
-
-1. Create a new **public** repository (e.g. `cpr-score`).
-2. Upload **all files in this folder** (Add file → Upload files → commit).
-3. **Settings → Pages → Build and deployment:** Source = *Deploy from a branch*,
-   Branch = `main`, Folder = `/ (root)` → Save.
-4. After ~1 minute the app is live at `https://<username>.github.io/cpr-score/`.
-
-The camera requires HTTPS, which GitHub Pages provides. On first load the pose model
-(~5 MB) downloads from the MediaPipe CDN; afterwards the service worker serves the app
-shell offline.
 
 ## Using the app
 
